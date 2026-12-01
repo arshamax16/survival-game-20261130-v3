@@ -14,6 +14,13 @@ export const CONFIG = {
   playerSpeed: 7.2,
   playerRunSpeed: 11.0,
   gatherRange: 3.6,
+  gatherRangeSlack: 0.6,      // E and click share one reach: edge distance
+  wolfPriorityRange: 7.0,     // E attacks a wolf inside this, never a node
+  cookRange: 9,               // cooking works anywhere the firelight reaches
+  shelterCollisionRadius: 2.2,// the tent is solid — nobody stands on its roof
+  campfireCollisionRadius: 1.1, // and nobody stands inside the flames
+  wolfLungeRange: 5.5,        // a circling wolf lunges when the player comes this close
+  wolfLungeDuration: 3.0,     // seconds a lunge lasts before the wolf falls back
   gatherHitsTree: 3,
   gatherHitsRock: 3,
   woodPerTree: 5,             // one pine covers the campfire (4 wood) with 1 spare

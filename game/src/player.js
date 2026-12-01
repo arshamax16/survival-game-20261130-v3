@@ -112,6 +112,17 @@ export class Player {
         const dd = Math.hypot(ddx, ddz);
         if (dd < r.radius + 0.5 && dd > 0.001) { nx = r.pos.x + (ddx / dd) * (r.radius + 0.5); nz = r.pos.z + (ddz / dd) * (r.radius + 0.5); }
       }
+      // Tents and campfires are solid too: nobody walks onto a roof or
+      // stands inside the flames. (Sleep still works: the sleep check
+      // reaches 3.2 m, outside the tent's 2.2 m wall.)
+      const solids = [];
+      for (const s of this.world.shelters) solids.push([s.pos, CONFIG.shelterCollisionRadius]);
+      for (const f of this.world.campfires) solids.push([f.pos, CONFIG.campfireCollisionRadius]);
+      for (const [p, r] of solids) {
+        const ddx = nx - p.x, ddz = nz - p.z;
+        const dd = Math.hypot(ddx, ddz);
+        if (dd < r && dd > 0.001) { nx = p.x + (ddx / dd) * r; nz = p.z + (ddz / dd) * r; }
+      }
       this.pos.x = nx; this.pos.z = nz;
       this.pos.y = this.world.heightAt(nx, nz);
       // Face the direction of travel.

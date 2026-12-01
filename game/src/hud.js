@@ -133,16 +133,21 @@ export class Hud {
   }
 
   // A pickup label that floats up from the centre of the screen and fades.
-  floatText(text, color = '#ffe9a8') {
+  // Simultaneous floats stack downwards so none hides another, and a "big"
+  // float (a heal) is larger and lives longer — it must be readable apart
+  // from everything else ticking at the same time.
+  floatText(text, color = '#ffe9a8', big = false) {
     const div = document.createElement('div');
+    const live = this.floatLayer.childElementCount;
+    const top0 = 58 - Math.min(live, 4) * 5;
     div.textContent = text;
-    div.style.cssText = `position:absolute;left:50%;top:58%;transform:translateX(-50%);font-size:19px;font-weight:bold;color:${color};text-shadow:0 1px 4px #000;transition:all 1s ease-out;opacity:1;`;
+    div.style.cssText = `position:absolute;left:50%;top:${top0}%;transform:translateX(-50%);font-size:${big ? 26 : 19}px;font-weight:bold;color:${color};text-shadow:0 1px 4px #000;transition:all ${big ? 1.6 : 1}s ease-out;opacity:1;`;
     this.floatLayer.appendChild(div);
     requestAnimationFrame(() => {
-      div.style.top = '50%';
+      div.style.top = `${top0 - 8}%`;
       div.style.opacity = '0';
     });
-    setTimeout(() => div.remove(), 1050);
+    setTimeout(() => div.remove(), big ? 1650 : 1050);
   }
 
   showTitle() { this.el.title.style.display = 'flex'; }

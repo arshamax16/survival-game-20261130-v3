@@ -8,7 +8,10 @@
 //
 // Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// v2 hands in the playtest-fixed game: same entrypoint, same dossier shape.
+// v3 hands in the playtest-fixed game: same entrypoint, same dossier shape,
+// with the v2 browser-playtest fixes on top (E feedback + queue, shelter and
+// fire collision, wolves that lunge at the camp's edge, findable berries,
+// per-chop yields, the firelight cook ring, visible heal numbers).
 
 import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

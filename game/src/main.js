@@ -52,7 +52,7 @@ class Game {
     this.keys = { forward: false, back: false, left: false, right: false, run: false };
     this.clock = new THREE.Clock();
     this.gatherCd = 0;
-    this.interactQueued = false;   // one buffered swing: rapid presses are never swallowed
+    this.interactQueue = [];   // buffered swings: rapid presses queue up, never vanish
     this.raycaster = new THREE.Raycaster();
     this.pointerNdc = new THREE.Vector2(0, 0);
     this.pointerOnScreen = false;
@@ -165,7 +165,7 @@ class Game {
     const notes = [
       [5000, 'E gathers the nearest thing · click aims at what you point at'],
       [10000, 'Wolves take 2 hatchet hits — firelight and a lit torch hold them back'],
-      [15000, 'Cooked meat heals +25 — cook it at a fire (3), eat with 5'],
+      [15000, 'Cooked meat heals +25 — cook it inside the firelight ring (3), eat with 5'],
       [20000, 'Raise a shelter (4) and sleep in it to skip the night'],
     ];
     for (const [ms, text] of notes) {
@@ -176,16 +176,20 @@ class Game {
   // ---- gathering & combat ----------------------------------------------------
   tryInteract(clickEvent) {
     if (!this.started || this.state.over) return;
-    if (this.gatherCd > 0) { this.interactQueued = true; return; }
+    // A swing pressed during the cooldown queues (up to 2 deep) instead of
+    // vanishing: mashing E never loses a press, and a queued press is never
+    // silently dropped.
+    if (this.gatherCd > 0) {
+      if (this.interactQueue.length < 2) this.interactQueue.push(clickEvent || null);
+      return;
+    }
     // Sleeping in a shelter beats fighting the night.
     const shelter = this.world.nearestShelter(this.player.pos, 3.2);
     if (shelter && this.state.isNight) { this.sleep(); return; }
-    this.gatherCd = 0.25;
-    this.player.startSwing();
     // A wolf close by always wins the swing: fighting must never chop the
     // tree standing next to the thing biting you.
-    const wolf = this.wolves.nearestWolf(this.player.pos, 5.0);
-    if (wolf) { this.hitWolf(wolf); return; }
+    const wolf = this.wolves.nearestWolf(this.player.pos, CONFIG.wolfPriorityRange);
+    if (wolf) { this.swingAt(wolf); return; }
     // A click aims at the thing under the cursor; E takes the nearest.
     let target = null;
     if (clickEvent) {
@@ -193,9 +197,31 @@ class Game {
       if (aimed === 'handled' || aimed === 'far') return;
       target = aimed;
     }
-    if (!target) target = this.world.nearestGatherable(this.player.pos, CONFIG.gatherRange);
-    if (target) this.gather(target);
+    // E reaches exactly as far as a click does: the same edge distance, so a
+    // node the cursor can hit is a node E can hit too.
+    if (!target) target = this.world.nearestGatherable(this.player.pos, CONFIG.gatherRange + CONFIG.gatherRangeSlack);
+    if (target) this.swingAt(target);
     else this.tooFarFeedback();
+  }
+
+  // One swing: the cooldown only starts when the hatchet actually swings.
+  // A press that finds nothing in reach costs no cooldown and says so.
+  swingAt(target) {
+    this.gatherCd = 0.25;
+    this.player.startSwing();
+    if (target.hp !== undefined) this.hitWolf(target);
+    else this.gather(target);
+  }
+
+  // The wolf behind a raycast hit: the hover label and the click must name
+  // the wolf the cursor is actually on, never the nearest one by accident.
+  wolfFromHit(hit) {
+    let o = hit.object;
+    while (o) {
+      for (const w of this.wolves.wolves) if (w.group === o) return w;
+      o = o.parent;
+    }
+    return null;
   }
 
   // What the cursor points at: a living node in reach, a wolf in reach,
@@ -206,8 +232,9 @@ class Game {
       this.camera);
     const wolfHits = this.raycaster.intersectObjects(this.wolves.wolves.map((w) => w.group), true);
     if (wolfHits.length > 0) {
-      const wolf = this.wolves.nearestWolf(this.player.pos, 5.0);
-      if (wolf) { this.hitWolf(wolf); return 'handled'; }
+      const wolf = this.wolfFromHit(wolfHits[0]);
+      const d = wolf ? Math.hypot(wolf.pos.x - this.player.pos.x, wolf.pos.z - this.player.pos.z) : Infinity;
+      if (wolf && d <= CONFIG.wolfPriorityRange) { this.swingAt(wolf); return 'handled'; }
       this.tooFarFeedback();
       return 'far';
     }
@@ -238,24 +265,41 @@ class Game {
     return null;
   }
 
-  // "Too far" says so out loud, throttled — a silent swing is the old bug.
+  // "Too far" says so out loud — and the label under the crosshair says it
+  // too, on every press: a silent swing is the old bug. The toast itself
+  // stays throttled so it never spams.
   tooFarFeedback() {
+    this.hud.setTarget('Too far — move closer to gather or fight');
+    this.tooFarUntil = this.clock.elapsedTime + 1.0;
     const now = this.clock.elapsedTime;
-    if (now - this.lastTooFarToast < 1.5) return;
+    if (now - this.lastTooFarToast < 1.0) return;
     this.lastTooFarToast = now;
     this.hud.toast('Too far — move closer to gather or fight');
   }
 
   // Hover: the gold ring + the label under the crosshair name the target.
+  // A "Too far" label from a failed press stays up for a second — the hover
+  // pass never wipes it the same frame it was set.
   updateHover() {
-    if (!this.started || this.state.over || !this.pointerOnScreen) { this.world.hideTargetRing(); this.hud.clearTarget(); return; }
-    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
-    const wolf = this.wolves.nearestWolf(this.player.pos, 5.0);
-    const wolfHits = this.raycaster.intersectObjects(this.wolves.wolves.map((w) => w.group), true);
-    if (wolf && wolfHits.length > 0) {
-      this.world.showTargetRing(wolf.pos, 1.4, true);
-      this.hud.setTarget(`Gloom wolf — ${wolf.hp} hit${wolf.hp === 1 ? '' : 's'} to drive off`);
+    const now = this.clock.elapsedTime;
+    const keepFar = now < (this.tooFarUntil || 0);
+    if (!this.started || this.state.over || !this.pointerOnScreen) {
+      this.world.hideTargetRing();
+      if (!keepFar) this.hud.clearTarget();
       return;
+    }
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const wolfHits = this.raycaster.intersectObjects(this.wolves.wolves.map((w) => w.group), true);
+    if (wolfHits.length > 0) {
+      const wolf = this.wolfFromHit(wolfHits[0]);
+      if (wolf) {
+        this.world.showTargetRing(wolf.pos, 1.4, true);
+        const d = Math.hypot(wolf.pos.x - this.player.pos.x, wolf.pos.z - this.player.pos.z);
+        this.hud.setTarget(d <= CONFIG.wolfPriorityRange
+          ? `Gloom wolf — ${wolf.hp} hit${wolf.hp === 1 ? '' : 's'} to drive off`
+          : 'Gloom wolf — too far to hit');
+        return;
+      }
     }
     const hits = this.raycaster.intersectObjects(
       [this.world.trunks, this.world.canopies, this.world.rockMesh, this.world.tuftMesh, this.world.bushMesh, this.world.berryMesh], false);
@@ -268,7 +312,7 @@ class Game {
       return;
     }
     this.world.hideTargetRing();
-    this.hud.clearTarget();
+    if (!keepFar) this.hud.clearTarget();
   }
 
   targetLabel(node) {
@@ -302,26 +346,30 @@ class Game {
     target.hits++;
     this.sounds.chop();
     if (target.kind === 'tree') {
-      this.hud.floatText(`Chop ${target.hits}/${CONFIG.gatherHitsTree}`, '#ffd97a');
+      // Wood lands on EVERY chop (2, 2, then the last 1), never all at the
+      // end: the float always matches the pack, chop by chop.
+      const give = Math.min(2, CONFIG.woodPerTree - (target.given || 0));
+      target.given = (target.given || 0) + give;
+      this.inventory.add('wood', give);
+      this.hud.floatText(`+${give} Wood  ·  chop ${target.hits}/${CONFIG.gatherHitsTree}`, '#ffd97a');
       if (target.hits >= CONFIG.gatherHitsTree) {
         this.world.fellTree(target);
-        this.inventory.add('wood', CONFIG.woodPerTree);
         this.sounds.build();
-        this.hud.floatText(`+${CONFIG.woodPerTree} Wood`, '#ffd97a');
-        this.hud.toast(`The pine comes down — +${CONFIG.woodPerTree} wood`);
+        this.hud.toast(`The pine comes down — ${CONFIG.woodPerTree} wood in all`);
         this.hud.checkObjective(1, true);
       }
     } else if (target.kind === 'rock') {
-      this.hud.floatText(`Crack ${target.hits}/${CONFIG.gatherHitsRock}`, '#d8d2c4');
+      // One stone per crack, three cracks to the boulder: the count in the
+      // pack moves exactly when the float says it does.
+      this.inventory.add('stone', 1);
+      this.hud.floatText(`+1 Stone  ·  crack ${target.hits}/${CONFIG.gatherHitsRock}`, '#d8d2c4');
       if (target.hits >= CONFIG.gatherHitsRock) {
         target.alive = false;
         this.world.hideInstance(this.world.rockMesh, target.index);
         this.world.showRubble(target);
         target.regrowAt = nowSec + CONFIG.stumpRegrowSec;
-        this.inventory.add('stone', CONFIG.stonePerRock);
         this.sounds.build();
-        this.hud.floatText(`+${CONFIG.stonePerRock} Stone`, '#d8d2c4');
-        this.hud.toast('The boulder splits — +3 stone');
+        this.hud.toast(`The boulder splits — ${CONFIG.stonePerRock} stone in all`);
         this.hud.checkObjective(1, true);
       }
     } else if (target.kind === 'tuft') {
@@ -340,10 +388,13 @@ class Game {
   hitWolf(wolf) {
     wolf.hp--;
     this.sounds.wolfHit();
-    // A solid hit knocks the wolf back hard, so the player can breathe.
+    // A solid hit knocks the wolf back hard, so the player can breathe —
+    // and a wolf that was circling the firelight answers the hit with a
+    // lunge instead of melting back into the dark: the fight stays at camp.
     wolf.pos.x += (wolf.pos.x - this.player.pos.x) * 0.8;
     wolf.pos.z += (wolf.pos.z - this.player.pos.z) * 0.8;
     wolf.retreat = 1.2;
+    wolf.lunge = CONFIG.wolfLungeDuration;
     if (wolf.hp <= 0) {
       this.wolves.remove(wolf);
       this.wolvesKilled++;
@@ -363,20 +414,24 @@ class Game {
     if (!this.started || this.state.over) return;
     if (recipeId === 'eat') {
       // Cooked meat first (a real meal), berries when there is nothing better.
+      // The floats show the REAL amounts healed — beside a fire the regen
+      // runs too, and the player must see what the meal itself did.
+      const eatMeal = (id, hungerGain, healGain, foodText) => {
+        this.inventory.add(id, -1);
+        const h0 = this.state.health, u0 = this.state.hunger;
+        this.state.hunger = Math.min(100, this.state.hunger + hungerGain);
+        this.state.health = Math.min(100, this.state.health + healGain);
+        this.sounds.eat();
+        const hp = Math.round(this.state.health - h0);
+        const hu = Math.round(this.state.hunger - u0);
+        this.hud.floatText(hp > 0 ? `+${hp} HP` : 'Health already full', '#7ddc8a', true);
+        this.hud.floatText(`+${hu} Hunger`, '#ffb347');
+        this.hud.toast(foodText);
+      };
       if (this.inventory.get('cooked') >= 1) {
-        this.inventory.add('cooked', -1);
-        this.state.hunger = Math.min(100, this.state.hunger + CONFIG.cookedHunger);
-        this.state.health = Math.min(100, this.state.health + CONFIG.cookedHeal);
-        this.sounds.eat();
-        this.hud.floatText(`+${CONFIG.cookedHunger} Hunger  +${CONFIG.cookedHeal} Health`, '#ffb347');
-        this.hud.toast('Cooked meat — a proper meal by the fire');
+        eatMeal('cooked', CONFIG.cookedHunger, CONFIG.cookedHeal, 'Cooked meat — a proper meal by the fire');
       } else if (this.inventory.get('berry') >= 1) {
-        this.inventory.add('berry', -1);
-        this.state.hunger = Math.min(100, this.state.hunger + CONFIG.berryHunger);
-        this.state.health = Math.min(100, this.state.health + CONFIG.berryHeal);
-        this.sounds.eat();
-        this.hud.floatText(`+${CONFIG.berryHunger} Hunger  +${CONFIG.berryHeal} Health`, '#ff8a6a');
-        this.hud.toast('Emberberry — sweet, and it mends a little');
+        eatMeal('berry', CONFIG.berryHunger, CONFIG.berryHeal, 'Emberberry — sweet, and it mends a little');
       } else {
         this.hud.toast('Nothing to eat — pick emberberries from the red bushes');
         return;
@@ -385,8 +440,11 @@ class Game {
       return;
     }
     if (recipeId === 'cooked') {
-      const fire = this.world.nearestCampfire(this.player.pos, 5);
-      if (!fire) { this.hud.toast('Cooking needs a lit campfire nearby'); return; }
+      // Cooking works anywhere inside the firelight ring — the same ground
+      // the wolves will not cross — so the ring on the ground is the answer
+      // to "where can I cook?".
+      const fire = this.world.nearestCampfire(this.player.pos, CONFIG.cookRange);
+      if (!fire) { this.hud.toast('Cooking needs a lit campfire nearby — step inside the firelight ring'); return; }
       if (!this.inventory.pay('cooked')) { this.hud.toast('No raw meat to cook'); return; }
       this.inventory.add('cooked', 1);
       this.sounds.craft();
@@ -459,10 +517,10 @@ class Game {
     const dt = Math.min(0.05, this.clock.getDelta());
     const nowSec = this.clock.elapsedTime;
     if (this.gatherCd > 0) this.gatherCd -= dt;
-    // A swing pressed a beat early fires the moment the cooldown ends.
-    if (this.interactQueued && this.gatherCd <= 0) {
-      this.interactQueued = false;
-      this.tryInteract();
+    // Queued swings fire one at a time as the cooldown ends.
+    if (this.interactQueue.length > 0 && this.gatherCd <= 0) {
+      const ev = this.interactQueue.shift();
+      this.tryInteract(ev);
     }
     if (this.started && !this.state.over) this.tickSurvival(dt, nowSec);
     this.player.update(dt, this.started && !this.state.over ? this.keys : { forward: false, back: false, left: false, right: false, run: false }, nowSec);

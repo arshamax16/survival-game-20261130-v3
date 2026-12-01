@@ -57,7 +57,7 @@ export class WolfPack {
     const wolf = {
       group, legs, head, pos: group.position, hp: CONFIG.wolfHealth,
       state: 'stalk', attackCd: 0, phase: this.rng() * Math.PI * 2,
-      growled: false, warned: false, retreat: 0,
+      growled: false, warned: false, retreat: 0, lunge: 0,
       speed: CONFIG.wolfSpeed * range(this.rng, 0.9, 1.15),
     };
     this.wolves.push(wolf);
@@ -139,12 +139,31 @@ export class WolfPack {
         w.retreat -= dt;
         move.copy(toPlayer).multiplyScalar(-w.speed * 0.9);
         w.state = 'stalk';
+      } else if (w.lunge > 0) {
+        // Lunging at the camp's edge: a wolf that has committed ignores the
+        // firelight, bites once if it reaches the player, then falls back.
+        // This is what lets the wolf quest be finished at camp — the fight
+        // comes to the fire, the player never has to hike into the dark.
+        w.lunge -= dt;
+        move.copy(toPlayer).multiplyScalar(w.speed * 1.35);
+        w.state = 'lunge';
+        if (dist <= CONFIG.wolfAttackRange) {
+          w.attackCd -= dt;
+          if (w.attackCd <= 0) {
+            w.attackCd = CONFIG.wolfAttackCooldownSec;
+            w.retreat = 1.4;
+            w.lunge = 0;
+            events.push({ type: 'attack', wolf: w });
+          }
+        }
       } else if (repelled) {
-        // Circle the firelight, snarling, never closing in.
+        // Circle the firelight, snarling, never closing in — until the
+        // player steps to the edge: then this wolf lunges.
         const tangent = new THREE.Vector3(-toPlayer.z, 0, toPlayer.x);
         move.copy(tangent).multiplyScalar(w.speed * 0.55);
         if (dist < CONFIG.campfireLightRadius) move.addScaledVector(toPlayer, -w.speed * 0.5);
         w.state = 'circle';
+        if (dist < CONFIG.wolfLungeRange + 2) w.lunge = CONFIG.wolfLungeDuration;
         if (!w.growled) { w.growled = true; events.push({ type: 'growl', wolf: w }); }
         if (!w.warned) { w.warned = true; events.push({ type: 'repelled', wolf: w }); }
       } else if (anotherEngaged && dist > 9) {
@@ -157,8 +176,8 @@ export class WolfPack {
       } else if (dist > CONFIG.wolfAttackRange) {
         move.copy(toPlayer).multiplyScalar(w.speed);
         w.state = 'stalk';
-        w.growled = false;
-        w.warned = false;
+        // The growl and the firelight warning fire once per wolf per night:
+        // a circling pack must not spam the same toast every pass.
       } else {
         w.state = 'attack';
         w.attackCd -= dt;

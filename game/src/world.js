@@ -127,18 +127,25 @@ export class World {
       this.placeInstance(this.rockMesh, i, new THREE.Vector3(p.x, p.y + 0.35 * s, p.z), rot, s, 0.75);
       this.rocks.push({ kind: 'rock', pos: p, scale: s, rot, hits: 0, alive: true, index: i, radius: 1.1 * s, regrowAt: 0 });
     }
-    // Emberberry bushes: dark shrub + red berry dots.
+    // Emberberry bushes: dark shrub + BIG red berry dots that glow — a bush
+    // must read as food from across the meadow, never as a wolf's eyes.
     const bushGeo = new THREE.SphereGeometry(1.0, 8, 6);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x2c4d22, roughness: 1 });
-    const berryGeo = new THREE.SphereGeometry(0.14, 6, 5);
-    const berryMat = new THREE.MeshStandardMaterial({ color: 0xd43d1e, emissive: 0x5a0f00, roughness: 0.5 });
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0x3a6b2e, roughness: 1 });
+    const berryGeo = new THREE.SphereGeometry(0.22, 6, 5);
+    const berryMat = new THREE.MeshStandardMaterial({ color: 0xff2a1e, emissive: 0xff2200, emissiveIntensity: 1.0, roughness: 0.5 });
     this.bushMesh = new THREE.InstancedMesh(bushGeo, bushMat, CONFIG.bushCount);
     this.berryMesh = new THREE.InstancedMesh(berryGeo, berryMat, CONFIG.bushCount * 3);
     this.bushMesh.castShadow = true;
     for (let i = 0; i < CONFIG.bushCount; i++) {
-      // The starter berry bush grows by the pond path, next to the pine.
-      const p = i === 0 ? new THREE.Vector3(8.5, this.heightAt(8.5, 11.5), 11.5) : this.scatterPos(4, 40);
-      const s = i === 0 ? 1.1 : range(rng, 0.8, 1.3);
+      // Three starter berry bushes grow around spawn, not one: the berry
+      // quest is findable in the first minutes, not after half an hour.
+      const starter = [
+        new THREE.Vector3(8.5, this.heightAt(8.5, 11.5), 11.5),
+        new THREE.Vector3(13.5, this.heightAt(13.5, 7), 7),
+        new THREE.Vector3(5, this.heightAt(5, 14.5), 14.5),
+      ];
+      const p = i < 3 ? starter[i] : this.scatterPos(4, 40);
+      const s = i < 3 ? 1.1 : range(rng, 0.8, 1.3);
       const rot = rng() * Math.PI * 2;
       this.placeInstance(this.bushMesh, i, new THREE.Vector3(p.x, p.y + 0.5 * s, p.z), rot, s, 0.62);
       const berries = [];
@@ -438,6 +445,15 @@ export class World {
     const glow = new THREE.PointLight(0xff9a3c, 26, 26, 1.8);
     glow.position.y = 1.4;
     g.add(glow);
+    // A faint ring marks the firelight's edge on the ground: cooking works
+    // anywhere inside it, and wolves will not cross it while you stand
+    // within — the ring is the answer to "where can I cook?".
+    const ringGeo = new THREE.RingGeometry(CONFIG.campfireLightRadius - 0.25, CONFIG.campfireLightRadius, 48);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+    g.add(ring);
     // Rising embers.
     const eCount = 26;
     const ePos = new Float32Array(eCount * 3);
