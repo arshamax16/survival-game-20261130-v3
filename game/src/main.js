@@ -195,6 +195,12 @@ class Game {
     // must name the same node. A nearer node at the player's feet used to
     // steal the swing while the label promised the pine. Only when the
     // crosshair finds nothing in reach does E take the nearest.
+    let target = null;
+    if (clickEvent) {
+      const aimed = this.aimAt(clickEvent);
+      if (aimed === 'handled' || aimed === 'far') return;
+      target = aimed;
+    }
     if (!target) target = this.centerNode();
     if (!target) target = this.world.nearestGatherable(this.player.pos, CONFIG.gatherRange + CONFIG.gatherRangeSlack);
     if (target) this.swingAt(target);
