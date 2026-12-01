@@ -47,7 +47,8 @@ if (existsSync(join(here, 'screenshots'))) {
 // would refuse — more than 4 screenshots or one over 256 KiB, more than 993
 // files in game/ or 48 MiB of game files in all, or a path under game/ over
 // 1000 bytes. game/ counts beside /output's own 1000-entry cap, its
-// screenshots/ and dossier.json.
+// screenshots/ and dossier.json. (v3: the game tree is unchanged in shape —
+// same 10 source files, same vendor three.js, four fresh screenshots.)
 const caps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
