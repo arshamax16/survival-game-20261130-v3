@@ -190,18 +190,33 @@ class Game {
     // tree standing next to the thing biting you.
     const wolf = this.wolves.nearestWolf(this.player.pos, CONFIG.wolfPriorityRange);
     if (wolf) { this.swingAt(wolf); return; }
-    // A click aims at the thing under the cursor; E takes the nearest.
-    let target = null;
-    if (clickEvent) {
-      const aimed = this.aimAt(clickEvent);
-      if (aimed === 'handled' || aimed === 'far') return;
-      target = aimed;
-    }
-    // E reaches exactly as far as a click does: the same edge distance, so a
-    // node the cursor can hit is a node E can hit too.
+    // A click aims at the thing under the cursor; E takes what the player
+    // is looking at first — the label under the crosshair and the swing
+    // must name the same node. A nearer node at the player's feet used to
+    // steal the swing while the label promised the pine. Only when the
+    // crosshair finds nothing in reach does E take the nearest.
+    if (!target) target = this.centerNode();
     if (!target) target = this.world.nearestGatherable(this.player.pos, CONFIG.gatherRange + CONFIG.gatherRangeSlack);
     if (target) this.swingAt(target);
     else this.tooFarFeedback();
+  }
+
+  // What the crosshair (screen centre) points at, in E reach — the node
+  // keyboard E hits. Same meshes and range as a click, but silent: no
+  // toast when the looked-at node is out of reach, because the caller
+  // falls back to the nearest node instead.
+  centerNode() {
+    this.raycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    const hits = this.raycaster.intersectObjects(
+      [this.world.trunks, this.world.canopies, this.world.rockMesh, this.world.tuftMesh, this.world.bushMesh, this.world.berryMesh], false);
+    for (const hit of hits) {
+      const node = this.nodeFromHit(hit);
+      if (!node || !node.alive) continue;
+      if (node.kind === 'bush' && !node.berries.some((b) => !b.taken)) continue;
+      const d = Math.hypot(node.pos.x - this.player.pos.x, node.pos.z - this.player.pos.z) - node.radius;
+      if (d <= CONFIG.gatherRange + CONFIG.gatherRangeSlack) return node;
+    }
+    return null;
   }
 
   // One swing: the cooldown only starts when the hatchet actually swings.
