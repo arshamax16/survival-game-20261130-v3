@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emberfall Vale — a 3D survival game</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1620;
+    font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif; }
+  #game-canvas { display: block; width: 100%; height: 100%; }
+  .hud { position: absolute; color: #f4e8c8; text-shadow: 0 1px 3px rgba(0,0,0,.8); user-select: none;
+    pointer-events: none; z-index: 5; }
+  #topbar { top: 12px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: flex-start; }
+  .vitals { width: 260px; }
+  .vitals .label { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: #ffe9a8; margin: 2px 0 1px; }
+  .bar { height: 14px; border: 2px solid rgba(244,232,200,.85); border-radius: 8px; background: rgba(0,0,0,.45); overflow: hidden; }
+  .bar > div { height: 100%; transition: width .25s; }
+  #health-fill { background: linear-gradient(#ff7a5c, #d63c1e); }
+  #hunger-fill { background: linear-gradient(#ffc94d, #e07b12); }
+  #warmth-fill { background: linear-gradient(#7fd4ff, #2b7fd4); }
+  #clockbox { text-align: right; }
+  #day-label { font-size: 20px; font-weight: bold; letter-spacing: 1px; }
+  #time-label { font-size: 14px; color: #ffe9a8; }
+  #weather-label { font-size: 12px; color: #cfe8ff; }
+  #objectives { top: 108px; left: 14px; font-size: 13px; line-height: 1.5; background: rgba(0,0,0,.35);
+    border-left: 3px solid #ffb347; padding: 8px 10px; border-radius: 0 8px 8px 0; max-width: 250px; }
+  #objectives b { color: #ffb347; }
+  #inventory { bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+  .slot { width: 74px; padding: 6px 4px 5px; text-align: center; background: rgba(10,18,28,.88);
+    border: 2px solid rgba(244,232,200,.6); border-radius: 10px; }
+  .slot .icon { font-size: 22px; line-height: 1; }
+  .slot .name { font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: #ffe9a8; }
+  .slot .count { font-size: 16px; font-weight: bold; }
+  .slot.hot { border-color: #ffb347; background: rgba(80,50,10,.8); }
+  #craft { bottom: 12px; right: 14px; width: 210px; background: rgba(10,18,28,.88); border: 2px solid rgba(244,232,200,.6);
+    border-radius: 10px; padding: 8px 10px; pointer-events: auto; }
+  #craft h3 { margin: 0 0 6px; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: #ffb347; }
+  #craft button { display: block; width: 100%; margin: 4px 0; padding: 6px 8px; text-align: left; font: inherit; font-size: 12px;
+    color: #f4e8c8; background: rgba(255,179,71,.14); border: 1px solid rgba(255,179,71,.55); border-radius: 6px; cursor: pointer; }
+  #craft button:hover { background: rgba(255,179,71,.32); }
+  #craft button:disabled { opacity: .38; cursor: default; }
+  #craft button .cost { float: right; color: #ffe9a8; }
+  #message { top: 42%; left: 50%; transform: translate(-50%, -50%); font-size: 26px; font-weight: bold; text-align: center;
+    color: #ffe9a8; opacity: 0; transition: opacity .3s; white-space: nowrap; }
+  #toast { bottom: 96px; left: 50%; transform: translateX(-50%); font-size: 15px; color: #ffe9a8; text-align: center; }
+  #target-label { top: 56%; left: 50%; transform: translateX(-50%); font-size: 13px; color: #ffd97a; text-align: center;
+    background: rgba(0,0,0,.45); padding: 2px 10px; border-radius: 8px; }
+  #objectives .done { color: #9fd8a0; }
+  #hint { bottom: 12px; left: 14px; font-size: 12px; color: #d8cfae; line-height: 1.6; }
+  #crosshair { top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 20px; color: rgba(244,232,200,.9); }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; color: #f4e8c8; background: radial-gradient(ellipse at center, rgba(20,32,48,.55), rgba(5,8,14,.88));
+    z-index: 10; cursor: pointer; }
+  .overlay h1 { font-size: 52px; margin: 0 0 4px; letter-spacing: 4px; color: #ffb347; text-shadow: 0 0 24px rgba(255,140,40,.55), 0 2px 0 #000; }
+  .overlay h2 { font-size: 17px; font-weight: normal; margin: 0 0 22px; color: #ffe9a8; font-style: italic; }
+  .overlay p { font-size: 14px; line-height: 1.7; margin: 4px 0; max-width: 560px; }
+  .overlay .play { margin-top: 20px; font-size: 20px; font-weight: bold; letter-spacing: 2px; color: #1a1206;
+    background: linear-gradient(#ffd97a, #ff9d2e); border: none; border-radius: 12px; padding: 12px 34px; cursor: pointer; }
+  .overlay .keys { color: #cfe8ff; font-size: 13px; }
+  #gameover { display: none; }
+  #gameover h1 { color: #ff6a4d; }
+  #errors { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+
+<div class="hud" id="topbar">
+  <div class="vitals">
+    <div class="label">Health</div><div class="bar"><div id="health-fill" style="width:100%"></div></div>
+    <div class="label">Hunger</div><div class="bar"><div id="hunger-fill" style="width:100%"></div></div>
+    <div class="label" id="warmth-row">Warmth</div><div class="bar"><div id="warmth-fill" style="width:100%"></div></div>
+  </div>
+  <div id="clockbox">
+    <div id="day-label">Day 1</div>
+    <div id="time-label">Morning</div>
+    <div id="weather-label">Clear skies</div>
+  </div>
+</div>
+
+<div class="hud" id="objectives"><b>Survive the Vale</b><br>
+<span id="obj-1">&#9675; Gather wood &amp; stone</span><br>
+<span id="obj-2">&#9675; Build a campfire before dark</span><br>
+<span id="obj-3">&#9675; Eat berries — hunger kills</span><br>
+<span id="obj-4">&#9675; Drive off the gloom wolves</span><br>
+<span id="obj-5">&#9675; Raise a shelter &amp; sleep through the night</span></div>
+
+<div class="hud" id="inventory"></div>
+
+<div class="hud" id="craft">
+  <h3>Craft &amp; Build</h3>
+  <button id="craft-fire" data-recipe="campfire">Campfire <span class="cost">4 wood · 3 stone</span></button>
+  <button id="craft-torch" data-recipe="torch">Torch <span class="cost">2 wood · 1 fibre</span></button>
+  <button id="craft-cook" data-recipe="cooked">Cook Meat <span class="cost">1 raw meat</span></button>
+  <button id="craft-shelter" data-recipe="shelter">Shelter <span class="cost">6 wood · 3 fibre</span></button>
+  <button id="craft-eat" data-recipe="eat">Eat Food <span class="cost">1 cooked · 1 berry</span></button>
+</div>
+
+<div class="hud" id="message"></div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="target-label"></div>
+<div class="hud" id="hint">WASD move · drag mouse to look · E gathers nearest · click aims at cursor<br>1 pine = 5 wood · campfire 4 wood + 3 stone · wolf: 2 hits · Shift run · F campfire · near shelter at night: E to sleep</div>
+<div class="hud" id="crosshair">+</div>
+
+<div class="overlay" id="title">
+  <h1>EMBERFALL VALE</h1>
+  <h2>A 3D survival game — gather by day, endure the dark</h2>
+  <p>Stranded in a valley that the sun forgets each night. Chop pine for wood,
+  crack boulders for stone, pick emberberries to stay fed — and raise a campfire
+  before the gloom wolves come down from the ridge. One pine gives 5 wood, and a
+  campfire takes 4 wood and 3 stone; wolves fall to 2 hatchet hits, and a lit
+  fire heals you while you rest beside it.</p>
+  <p class="keys">WASD move · mouse drag to look · E or click to gather &amp; fight · Shift to run<br>
+  1–5 craft · F builds a campfire · sleep in a shelter to skip the night</p>
+  <button class="play" id="play-btn">ENTER THE VALE</button>
+  <p style="font-size:12px;color:#9fb4c8">An original game. No network, no accounts — everything runs from these files.</p>
+</div>
+
+<div class="overlay" id="gameover">
+  <h1>THE VALE CLAIMS YOU</h1>
+  <h2 id="death-cause">Hunger took you on day 1.</h2>
+  <p id="final-stats">You survived 0 days.</p>
+  <button class="play" id="retry-btn">TRY AGAIN</button>
+</div>
+
+<div id="errors"></div>
+
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
